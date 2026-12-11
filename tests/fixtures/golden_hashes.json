@@ -1,0 +1,7 @@
+{
+ "trace": "traces/sample_rho085_30min_seed0.csv",
+ "hashes": {
+  "FCFS": "019738ddb0ded33d",
+  "SGP_r1": "88069c17f96edd1a"
+ }
+}

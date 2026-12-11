@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Scheduling Explorer</title>
+<meta name="description" content="Interactive, live simulation of FCFS vs a deadline- and latency-aware scheduler on a mixed A10G/L40S GPU fleet. The real Python simulator runs in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect x=%221%22 y=%223%22 width=%2214%22 height=%223%22 fill=%22%23257de0%22/%3E%3Crect x=%221%22 y=%227%22 width=%229%22 height=%223%22 fill=%22%23f47230%22/%3E%3Crect x=%221%22 y=%2211%22 width=%2212%22 height=%223%22 fill=%22%23257de0%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker">llmsched · interactive explorer</p>
+    <h1>Scheduling LLM requests on a mixed GPU fleet</h1>
+    <p class="lede">Six GPUs (4× A10G at 30.9 tok/s, 2× L40S at 50.3 tok/s), one request per GPU at a time.
+      Chat users want their first token <em>now</em>; agent reports must finish <em>by a deadline</em>.
+      Every number on this page comes from the same tested Python simulator as the report —
+      it runs right here in your browser.</p>
+    <p id="status" class="status" role="status">Starting…</p>
+  </div>
+</header>
+
+<nav class="toc wrap">
+  <a href="#cost">1 · What a request costs</a>
+  <a href="#workload">2 · The workload</a>
+  <a href="#replay">3 · FCFS vs SGP, live</a>
+  <a href="#tune">4 · Tune the scheduler</a>
+  <a href="#robust">5 · Is it robust?</a>
+</nav>
+
+<main class="wrap">
+
+<section id="cost">
+  <h2>1 · What does one request cost?</h2>
+  <p>Service time = <b>prefill</b> (reading the prompt; compute-bound, so the L40S is ~2.9× faster) +
+    <b>decode</b> (writing the answer; memory-bound, the fixed 30.9 vs 50.3 tok/s).
+    Time-to-first-token is waiting time + prefill — decode speed does not affect it at all.
+    That is why chat can run on the cheaper A10G: 30.9 tok/s is already faster than anyone reads.</p>
+  <div class="controls">
+    <label>Prompt (input) tokens <output id="o-nin">1500</output>
+      <input id="nin" type="range" min="100" max="20000" step="100" value="1500"></label>
+    <label>Output tokens <output id="o-nout">250</output>
+      <input id="nout" type="range" min="10" max="5000" step="10" value="250"></label>
+  </div>
+  <div id="timing" class="timing"></div>
+</section>
+
+<section id="workload">
+  <h2>2 · The workload</h2>
+  <p>Requests arrive as a Poisson stream. 75% are interactive (three chat/agent templates); the rest are
+    deadline-bound reports whose deadline is <i>arrival + slack × the requester's (noisy) estimate</i> of the job's
+    size. Load ρ is offered work ÷ fleet capacity, prefill included. A <b>burst</b> drops a batch of reports at
+    once (an agent fan-out, "reports before the morning meeting"), sized by β = burst work ÷ spare capacity.</p>
+  <div class="controls">
+    <label>Load ρ <output id="o-rho">0.85</output>
+      <input id="rho" type="range" min="0.5" max="1.05" step="0.05" value="0.85"></label>
+    <label>Interactive share <output id="o-ishare">75%</output>
+      <input id="ishare" type="range" min="0.5" max="0.9" step="0.05" value="0.75"></label>
+    <label>Arrival window <output id="o-dur">30 min</output>
+      <input id="dur" type="range" min="10" max="60" step="5" value="30"></label>
+    <label>Seed <output id="o-seed">0</output>
+      <input id="seed" type="range" min="0" max="20" step="1" value="0"></label>
+    <label class="check"><input id="burst" type="checkbox"> Add a burst</label>
+    <label>Burst overload β <output id="o-beta">1.6</output>
+      <input id="beta" type="range" min="0.8" max="2.0" step="0.2" value="1.6"></label>
+  </div>
+  <div class="chartbox short"><canvas id="arrivals"></canvas></div>
+  <p class="note" id="wl-note"></p>
+</section>
+
+<section id="replay">
+  <h2>3 · FCFS vs SGP, live — same requests, same GPUs</h2>
+  <p>Both schedulers replay the identical request stream. Watch the queues and the six GPU lanes.
+    <span class="sw int"></span> interactive <span class="sw dl"></span> deadline
+    <span class="sw rel"></span> relegated (predicted to miss; runs only on spare capacity).
+    The feed shows <i>why</i> SGP made each decision.</p>
+  <div class="player">
+    <button id="play" class="btn">▶ Play</button>
+    <div class="speeds">
+      <button data-speed="0.5" class="btn ghost">½×</button>
+      <button data-speed="1" class="btn ghost on">1×</button>
+      <button data-speed="3" class="btn ghost">3×</button>
+      <button data-speed="10" class="btn ghost">10×</button>
+    </div>
+    <input id="scrub" type="range" min="0" max="1000" value="1000" aria-label="time">
+    <span id="clock" class="clock">—</span>
+  </div>
+  <div class="duo">
+    <div class="pane">
+      <h3>FCFS <small>first come, first served</small></h3>
+      <canvas class="lanes" id="lanes-FCFS"></canvas>
+      <div class="live" id="live-FCFS"></div>
+      <ol class="feed" id="feed-FCFS"></ol>
+    </div>
+    <div class="pane">
+      <h3>SGP <small>reserve-guarded slack-aware EDF</small></h3>
+      <canvas class="lanes" id="lanes-SGP"></canvas>
+      <div class="live" id="live-SGP"></div>
+      <ol class="feed" id="feed-SGP"></ol>
+    </div>
+  </div>
+</section>
+
+<section id="tune">
+  <h2>4 · Tune the scheduler</h2>
+  <p>SGP = interactive first (FIFO) → deadline work in EDF order with speed-aware GPU choice → work predicted
+    to miss is <i>relegated</i> (Moore-Hodgson-inspired) → keep <b>r</b> GPUs free for chat unless a job is urgent.
+    Output lengths are unknown; a Bayesian estimator learns them per template as requests finish.</p>
+  <div class="controls">
+    <label>Reserve r (GPUs kept free for chat) <output id="o-r">1</output>
+      <input id="r" type="range" min="0" max="3" step="1" value="1"></label>
+    <label>Planning quantile q <output id="o-q">0.5</output>
+      <input id="q" type="range" min="0.3" max="0.9" step="0.1" value="0.5"></label>
+    <label>Urgency margin M <output id="o-m">60 s</output>
+      <input id="m" type="range" min="0" max="180" step="30" value="60"></label>
+    <label>Estimator bias <output id="o-bias">1.0×</output>
+      <input id="bias" type="range" min="0.5" max="2" step="0.25" value="1"></label>
+    <label>Interactive placement
+      <select id="placement"><option value="cheapest">cheapest (A10G first)</option>
+        <option value="fastest">fastest (L40S first)</option><option value="length_aware">long prompts → L40S</option></select></label>
+    <label>Length knowledge
+      <select id="estimator"><option value="learned">learned (realistic)</option>
+        <option value="oracle">oracle (perfect information)</option></select></label>
+    <label class="check"><input id="relegate" type="checkbox" checked> Relegation</label>
+  </div>
+  <div class="cards" id="cards"></div>
+  <div class="duo">
+    <div class="chartbox"><canvas id="cdf"></canvas></div>
+    <div class="chartbox"><canvas id="groups"></canvas></div>
+  </div>
+  <details class="est"><summary>What the estimator learned (this run)</summary><div id="est"></div></details>
+</section>
+
+<section id="robust">
+  <h2>5 · Is it robust? (10 seeds, not one)</h2>
+  <p>A live run is one random seed. Adoption decisions use the offline sweep: 10 evaluation seeds per point,
+    each seed one trace replayed through every scheduler (paired). Bands/whiskers are 95% CIs; hover for values.</p>
+  <div class="duo">
+    <div class="chartbox"><canvas id="sw-met"></canvas></div>
+    <div class="chartbox"><canvas id="sw-ttft"></canvas></div>
+  </div>
+  <div class="duo">
+    <div class="chartbox"><canvas id="sw-r"></canvas></div>
+    <div id="verdict" class="verdict"></div>
+  </div>
+</section>
+
+<footer>
+  <p>Reproduce any live run natively: the decision hash below each scheduler must equal the one printed by
+    <code>uv run python -m llmsched run &lt;trace&gt; --sched '{"kind":"SGP","r":1}'</code> for the same trace.
+    Default view (seed 0, ρ 0.85, 30 min) = <code>traces/sample_rho085_30min_seed0.csv</code>; golden hashes in
+    <code>tests/fixtures/golden_hashes.json</code>.</p>
+  <p id="hashes" class="mono"></p>
+</footer>
+</main>
+<script src="app.js" type="module"></script>
+</body>
+</html>

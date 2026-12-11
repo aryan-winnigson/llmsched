@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+results/
+explorer/llmsched.zip
+.pytest_cache/
+
+# private working material: kept local, never published
+/context.md
+/review*.md
+/*.pdf
+/docs/
+.DS_Store

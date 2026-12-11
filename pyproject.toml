@@ -1,0 +1,30 @@
+[project]
+name = "llmsched"
+version = "0.1.0"
+description = "Deadline- and latency-aware scheduling of LLM requests on a heterogeneous GPU fleet (simulation)"
+requires-python = ">=3.14,<3.15"
+dependencies = []
+
+[project.optional-dependencies]
+analysis = ["numpy>=2.0", "pandas>=2.2", "matplotlib>=3.9"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "matplotlib>=3.9",
+    "scipy>=1.14",
+    "tabulate>=0.10.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/llmsched", "src/llmsched_analysis"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -37,7 +37,23 @@ The fleet is 6 GPUs: 4× A10G (30.9 tok/s) and 2× L40S (50.3 tok/s), each runni
 | Overload ρ = 1.05 | 27.1% → 74.3% | 494 s → 19 s |
 | Burst β = 1.2 over ρ = 0.7 | 55.5% → 88.4% | 1,161 s → 15 s |
 
-Where it falls short: at moderate load the deadline gain is small (+2 to +4 pp), most of the chat-latency gain comes from plain priority + EDF, and length predictions that run 2× too long make SGP worse than FCFS. `make report` writes every number, with 95% confidence intervals, to `results/results.md`.
+Where it falls short: at moderate load the deadline gain is small (+2 to +4 pp), and most of the chat-latency gain comes from plain priority + EDF. `make report` writes every number, with 95% confidence intervals, to `results/results.md`. Pass/fail against the pre-registered +5 pp bar uses the 10-seed mean; at ρ = 0.9 the mean passes (+7.6 pp) but the interval's lower end (+4.7) does not.
+
+### Robustness to length-prediction bias
+
+Estimator predictions scaled by 0.5× (too short) or 2× (too long), deadlines met vs FCFS in percentage points, mean ± 95% CI over the same 10 paired seeds:
+
+| Load ρ | Unbiased | 0.5× bias | 2× bias |
+|---|---|---|---|
+| 0.85 | +3.7 ± 2.1 | +2.6 ± 2.0 | −5.8 ± 2.2 |
+| 0.90 | +7.6 ± 2.9 | +6.6 ± 2.5 | −4.5 ± 2.3 |
+| 0.95 | +16.6 ± 6.0 | +14.0 ± 5.3 | +1.4 ± 6.3 |
+| 1.00 | +34.1 ± 6.3 | +28.9 ± 6.0 | +17.9 ± 6.2 |
+| 1.05 | +47.2 ± 3.7 | +38.0 ± 4.2 | +31.6 ± 3.4 |
+
+Chat TTFT p95 is better than FCFS in every cell. Under-prediction costs a few points; **over-prediction leaves SGP no better than FCFS at ρ 0.9–0.95**, the load range where SGP is recommended. Inflated lengths make feasible jobs look doomed, so too many are relegated. That is why adopting SGP is conditional on a calibration guardrail: fall back to priority + EDF automatically if the estimator's p90 coverage leaves the 80–97% band.
+
+To reproduce one cell: `uv run python -m llmsched gen --seed 100 --rho 0.9 -o /tmp/t.csv`, then `uv run python -m llmsched run /tmp/t.csv --sched '{"kind":"SGP","bias":2.0}'` against `'{"kind":"FCFS"}'`, for seeds 100–109.
 
 ## Quick start
 

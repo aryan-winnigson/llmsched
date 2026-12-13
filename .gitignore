@@ -8,6 +8,7 @@ explorer/llmsched.zip
 # private working material: kept local, never published
 /context.md
 /review*.md
+/final-review*.md
 /*.pdf
 /docs/
 .DS_Store
